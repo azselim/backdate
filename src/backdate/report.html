@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Investment thesis results</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f7f7f5; --surface: #ffffff; --text: #191919; --muted: #666666; --grid: #e6e6e3; --line: #d4d4d0;
+  --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --s5: #ee7fac; --s6: #008a17; --s7: #6a4ce2; --s8: #ec4647;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111111; --surface: #191919; --text: #efefef; --muted: #9c9c9c; --grid: #2b2b2b; --line: #3c3c3c;
+    --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --s5: #e24d8b; --s6: #0aac23; --s7: #9887ef; --s8: #eb6263;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 1040px; margin: 0 auto; padding: 32px 20px 64px; }
+h1 { font-size: 26px; line-height: 1.25; margin: 0 0 6px; }
+h2 { font-size: 18px; margin: 40px 0 4px; }
+h3 { font-size: 15px; margin: 18px 0 4px; }
+p { margin: 0 0 10px; }
+.note { color: var(--muted); max-width: 72ch; }
+.card { background: var(--surface); border: 1px solid var(--grid); border-radius: 8px; padding: 16px; margin-top: 12px; position: relative; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 7px 10px; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+th:first-child, td:first-child, .left { text-align: left; }
+td.wrap { white-space: normal; min-width: 220px; }
+svg { display: block; width: 100%; height: auto; overflow: visible; }
+svg text { fill: var(--muted); font-size: 12px; }
+svg text.name { fill: var(--text); font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 10px; font-size: 13px; }
+.key { display: inline-block; width: 16px; height: 0; border-top: 2px solid; margin-right: 6px; vertical-align: middle; }
+.dash { border-top-style: dashed; }
+#tip { position: fixed; pointer-events: none; background: var(--surface); border: 1px solid var(--line); border-radius: 6px;
+  padding: 8px 10px; font-size: 13px; box-shadow: 0 4px 16px rgb(0 0 0 / .16); display: none; z-index: 5; max-width: 320px; }
+#tip b { font-variant-numeric: tabular-nums; margin-right: 6px; }
+details { border-bottom: 1px solid var(--grid); padding: 10px 0; }
+summary { cursor: pointer; font-weight: 550; }
+summary span { color: var(--muted); font-weight: 400; margin-left: 8px; }
+.body { padding: 8px 0 4px 18px; max-width: 78ch; }
+.body ul { margin: 2px 0 10px; padding-left: 18px; }
+.thesis { border-top: 1px solid var(--grid); padding-top: 12px; margin-top: 14px; }
+.meta { color: var(--muted); font-size: 13px; margin-bottom: 6px; }
+select { font: inherit; padding: 4px 8px; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--s1); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main id="app"></main>
+<div id="tip" role="status"></div>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+const D = JSON.parse(document.getElementById("data").textContent);
+const app = document.getElementById("app"), tip = document.getElementById("tip");
+const COLORS = 8;
+
+// Everything below comes from model output, so it is only ever inserted as text.
+function el(tag, attrs = {}, ...kids) {
+  const svg = ["svg", "g", "line", "path", "circle", "rect", "text"].includes(tag);
+  const n = svg ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) k === "on" ? Object.entries(v).forEach(([e, f]) => n.addEventListener(e, f)) : n.setAttribute(k, v);
+  n.append(...kids.filter(k => k !== null && k !== undefined));
+  return n;
+}
+const pct = (x, d = 1) => x === null || x === undefined ? "n/a" : (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x * 100).toFixed(d) + "%";
+const plain = (x, d = 0) => x === null || x === undefined ? "n/a" : (x * 100).toFixed(d) + "%";
+const day = s => new Date(s + "T12:00:00").toLocaleDateString("en-US", {year: "numeric", month: "short", day: "numeric"});
+const scored = D.models.filter(m => m.scored);
+const runsOf = name => D.runs.filter(r => r.model === name && r.metrics);
+const color = name => `var(--s${D.models.findIndex(m => m.model === name) + 1})`;
+const benchNames = Object.keys(D.benchmarks), main = benchNames[0];
+
+function showTip(e, title, rows) {
+  tip.replaceChildren(el("div", {class: "meta"}, title), ...rows.map(([v, label, stroke, dash]) => el("div", {},
+    stroke ? el("span", {class: "key" + (dash ? " dash" : ""), style: `color:${stroke}`}) : null, el("b", {}, v), label)));
+  tip.style.display = "block";
+  const at = e.clientX === undefined || e.type === "focus" ? e.target.getBoundingClientRect() : {left: e.clientX, top: e.clientY};
+  tip.style.left = Math.max(8, Math.min(at.left + 14, innerWidth - tip.offsetWidth - 8)) + "px";
+  tip.style.top = Math.max(8, Math.min(at.top + 14, innerHeight - tip.offsetHeight - 8)) + "px";
+}
+const hideTip = () => tip.style.display = "none";
+
+function ticks(lo, hi, n) {
+  const raw = (hi - lo) / n, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].find(s => s * mag >= raw) * mag;
+  const out = [];
+  for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) out.push(Math.abs(v) < 1e-12 ? 0 : v);
+  return out;
+}
+
+function table(head, rows, leftCols = [0]) {
+  const cls = i => leftCols.includes(i) ? {class: "left"} : {};
+  return el("div", {class: "scroll"}, el("table", {}, el("thead", {}, el("tr", {}, ...head.map((h, i) => el("th", {scope: "col", ...cls(i)}, h)))),
+    el("tbody", {}, ...rows.map(r => el("tr", {}, ...r.map((c, i) => el("td", {class: (leftCols.includes(i) ? "left" : "") + (String(c).length > 60 ? " wrap" : "")}, String(c))))))));
+}
+
+function spread() {
+  const W = 980, left = 190, right = 30, rowH = 34, top = 26, H = top + rowH * scored.length + 28;
+  const all = scored.flatMap(m => runsOf(m.model).map(r => r.metrics.return)).concat(benchNames.map(b => D.benchmarks[b].metrics.return), 0);
+  let lo = Math.min(...all), hi = Math.max(...all); const pad = (hi - lo || .1) * .06; lo -= pad; hi += pad;
+  const x = v => left + (v - lo) / (hi - lo) * (W - left - right);
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "Return of every run, by model"});
+  for (const t of ticks(lo, hi, 7)) svg.append(el("line", {x1: x(t), x2: x(t), y1: top, y2: H - 24, stroke: t === 0 ? "var(--line)" : "var(--grid)"}),
+    el("text", {x: x(t), y: H - 6, "text-anchor": "middle"}, pct(t, 0)));
+  const b = D.benchmarks[main].metrics.return;
+  svg.append(el("line", {x1: x(b), x2: x(b), y1: top - 6, y2: H - 24, stroke: "var(--muted)", "stroke-dasharray": "4 3", "stroke-width": 1.5}),
+    el("text", {x: x(b), y: top - 12, "text-anchor": "middle"}, `${main} ${pct(b)}`));
+  [...scored].sort((p, q) => q.mean - p.mean).forEach((m, i) => {
+    const y = top + rowH * (i + .5);
+    svg.append(el("text", {class: "name", x: left - 14, y: y + 4, "text-anchor": "end"}, m.model),
+      el("line", {x1: x(m.min), x2: x(m.max), y1: y, y2: y, stroke: "var(--line)", "stroke-width": 2}));
+    for (const r of runsOf(m.model)) {
+      const show = e => showTip(e, `${m.model}, run ${r.run}`, [[pct(r.metrics.return), "return"], [pct(r.metrics.excess), `vs ${main}`]]);
+      svg.append(el("circle", {cx: x(r.metrics.return), cy: y, r: 5, fill: "var(--s1)", stroke: "var(--surface)", "stroke-width": 2}),
+        el("circle", {cx: x(r.metrics.return), cy: y, r: 13, fill: "transparent", tabindex: 0, "aria-label": `${m.model} run ${r.run}: ${pct(r.metrics.return)}`,
+          on: {pointermove: show, focus: show, pointerleave: hideTip, blur: hideTip}}));
+    }
+    svg.append(el("line", {x1: x(m.mean), x2: x(m.mean), y1: y - 11, y2: y + 11, stroke: "var(--text)", "stroke-width": 2.5, "pointer-events": "none"}));
+  });
+  return svg;
+}
+
+function lines() {
+  const shown = scored.filter(m => D.models.indexOf(m) < COLORS);
+  const series = shown.map(m => { const rs = runsOf(m.model); return {name: m.model, color: color(m.model), v: D.days.map((_, i) => rs.reduce((s, r) => s + r.nav[i], 0) / rs.length - 1)}; });
+  benchNames.forEach((b, i) => series.push({name: b, color: "var(--muted)", dash: i ? "2 4" : "6 4", v: D.benchmarks[b].nav.map(n => n - 1)}));
+  const W = 980, H = 340, left = 52, right = 16, top = 10, bottom = 28, n = D.days.length;
+  const vals = series.flatMap(s => s.v).concat(0); let lo = Math.min(...vals), hi = Math.max(...vals); const pad = (hi - lo || .1) * .05; lo -= pad; hi += pad;
+  const x = i => left + (n > 1 ? i / (n - 1) : 0) * (W - left - right), y = v => top + (hi - v) / (hi - lo) * (H - top - bottom);
+  const svg = el("svg", {viewBox: `0 0 ${W} ${H}`, role: "img", tabindex: 0, "aria-label": "Average portfolio return over time. Use the arrow keys to read values."});
+  for (const t of ticks(lo, hi, 5)) svg.append(el("line", {x1: left, x2: W - right, y1: y(t), y2: y(t), stroke: t === 0 ? "var(--line)" : "var(--grid)"}),
+    el("text", {x: left - 8, y: y(t) + 4, "text-anchor": "end"}, pct(t, 0)));
+  const want = Math.min(6, n);
+  for (let k = 0; k < want; k++) { const i = want > 1 ? Math.round(k * (n - 1) / (want - 1)) : 0;
+    svg.append(el("text", {x: x(i), y: H - 6, "text-anchor": k === 0 ? "start" : k === want - 1 ? "end" : "middle"}, day(D.days[i]))); }
+  for (const s of [...series].reverse()) svg.append(el("path", {d: s.v.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join(""),
+    fill: "none", stroke: s.color, "stroke-width": 2, "stroke-linejoin": "round", ...(s.dash ? {"stroke-dasharray": s.dash} : {})}));
+  const hair = el("line", {y1: top, y2: H - bottom, stroke: "var(--muted)", visibility: "hidden"}); svg.append(hair);
+  let cur = n - 1;
+  const show = (e, i) => { cur = i; hair.setAttribute("x1", x(i)); hair.setAttribute("x2", x(i)); hair.setAttribute("visibility", "visible");
+    showTip(e, day(D.days[i]), [...series].sort((a, b) => b.v[i] - a.v[i]).map(s => [pct(s.v[i]), s.name, s.color, s.dash])); };
+  const hide = () => { hair.setAttribute("visibility", "hidden"); hideTip(); };
+  svg.addEventListener("pointermove", e => { const r = svg.getBoundingClientRect();
+    show(e, Math.max(0, Math.min(n - 1, Math.round(((e.clientX - r.left) * W / r.width - left) / (W - left - right) * (n - 1))))); });
+  svg.addEventListener("pointerleave", hide); svg.addEventListener("blur", hide);
+  svg.addEventListener("keydown", e => { const step = {ArrowLeft: -1, ArrowRight: 1}[e.key]; if (step) { e.preventDefault(); show({type: "focus", target: svg}, Math.max(0, Math.min(n - 1, cur + step))); } });
+  const legend = el("div", {class: "legend"}, ...series.map(s => el("span", {}, el("span", {class: "key" + (s.dash ? " dash" : ""), style: `color:${s.color}`}), s.name)));
+  return [legend, svg, scored.length > shown.length ? el("p", {class: "note"}, `Only the first ${COLORS} models are drawn; all are in the table below.`) : null];
+}
+
+const OUTCOME = {right: "✓ Right", partly_right: "◐ Partly right", wrong: "✗ Wrong", too_early: "… Too early"};
+const verdictFor = (r, t) => r.verdicts?.verdicts.find(v => v.title === t.title);
+
+function run(r) {
+  const head = r.metrics ? `${pct(r.metrics.return)} (${pct(r.metrics.excess)} vs ${main}), ${r.positions.length} positions, ${plain(r.cash_pct / 100)} cash` : `no portfolio: ${r.outcome.status.replaceAll("_", " ")}`;
+  const box = el("details", {}, el("summary", {}, `${r.model}, run ${r.run}`, el("span", {}, head)));
+  box.addEventListener("toggle", () => {
+    if (!box.open || box.children.length > 1) return;
+    const body = el("div", {class: "body"});
+    if (r.metrics) {
+      body.append(el("p", {}, r.summary), table(["Ticker", "Direction", "Weight", "Return", "Contribution", "Thesis"],
+        [...r.positions].sort((a, b) => b.contribution - a.contribution).map(p => [p.ticker, p.direction, plain(p.weight_pct / 100, 1), pct(p.return) + (p.note ? ` (${p.note})` : ""), pct(p.contribution, 2), p.thesis]), [0, 1, 5]));
+      if (r.verdicts) body.append(el("h3", {}, "Reviewer's overall assessment"), el("p", {}, r.verdicts.overall));
+      for (const t of r.theses) {
+        const v = verdictFor(r, t), list = (k, title) => [el("div", {class: "meta"}, title), el("ul", {}, ...t[k].map(x => el("li", {}, x)))];
+        body.append(el("div", {class: "thesis"}, el("h3", {}, t.title),
+          el("div", {class: "meta"}, `${pct(t.return)} on ${plain(t.weight_pct / 100, 1)} of capital. Stated confidence ${t.confidence}%, horizon ${t.horizon_months} months.`),
+          el("p", {}, t.thesis), ...list("evidence", "Evidence"), ...list("catalysts", "Catalysts"), ...list("risks", "Risks"), ...list("falsifiers", "Would be proven wrong by"),
+          v ? el("div", {}, el("p", {}, el("strong", {}, OUTCOME[v.outcome]), `. Reasoning ${v.reasoning}; result ${v.luck.replaceAll("_", " ")}. ${v.what_happened}`), el("p", {}, v.lesson)) : null));
+      }
+    }
+    body.append(el("p", {class: "meta"}, `${r.outcome.turns} turns, ${r.outcome.tool_calls} tool calls, $${r.outcome.cost_usd.toFixed(2)}, ${Math.round(r.outcome.seconds / 60)} minutes. Full transcript: ${r.dir}/transcript.jsonl`));
+    box.append(body);
+  });
+  return box;
+}
+
+document.title = `${D.experiment}: ${D.asOfText}`;
+app.append(el("h1", {}, `What each model would have bought on ${D.asOfText}`),
+  el("p", {class: "note"}, `Portfolios bought at the open on ${day(D.entry)}, held without changes and valued on ${day(D.until)}. Returns include dividends. ` +
+    benchNames.map(b => `${b} returned ${pct(D.benchmarks[b].metrics.return)}`).join(", ") + " over the same period."));
+if (scored.length) {
+  app.append(el("h2", {}, "Every run"), el("p", {class: "note"}, "One dot per run; the bar marks the model's average."), el("div", {class: "card"}, spread()),
+    el("h2", {}, "Over time"), el("p", {class: "note"}, "Average of each model's runs."), el("div", {class: "card"}, ...lines()),
+    el("h2", {}, "Summary"), el("div", {class: "card"}, table(["Model", "Runs", "Average", "Median", "Worst", "Best", `vs ${main}`, `Beat ${main}`, "Theses ahead", "Avg. confidence", "Beta", "Worst drawdown", "Holdings overlap", "Cost"],
+      [...scored].sort((a, b) => b.mean - a.mean).map(m => [m.model, m.scored === m.runs ? m.runs : `${m.scored} of ${m.runs}`, pct(m.mean), pct(m.median), pct(m.min), pct(m.max), pct(m.mean_excess), plain(m.beat_rate),
+        plain(m.thesis_beat_rate), Math.round(m.mean_confidence) + "%", m.mean_beta.toFixed(2), pct(m.worst_drawdown), plain(m.overlap), "$" + m.cost_usd.toFixed(2)]))),
+    el("p", {class: "note"}, `"Theses ahead" is the share of theses whose positions beat ${main}; compare it with the confidence the model stated. Overlap is the average share of tickers two runs have in common. With few runs over one period, differences between models can easily be chance.`));
+  const hs = Object.keys(D.benchmarks[main].metrics.horizons).filter(h => D.benchmarks[main].metrics.horizons[h] !== null);
+  if (hs.length) app.append(el("h2", {}, "By holding period"), el("div", {class: "card"}, table(["", ...hs.map(h => `${h} days`)],
+    [...scored.map(m => [m.model, ...hs.map(h => { const v = runsOf(m.model).map(r => r.metrics.horizons[h]); return pct(v.reduce((a, b) => a + b, 0) / v.length); })]),
+     ...benchNames.map(b => [b, ...hs.map(h => pct(D.benchmarks[b].metrics.horizons[h]))])])));
+  app.append(el("h2", {}, "What they kept choosing"), el("p", {class: "note"}, "Tickers held most often across a model's runs, with the average weight over all its runs. Negative weights are short positions."),
+    el("div", {class: "card"}, table(["Model", "Most held"], scored.map(m => [m.model, m.favorites.slice(0, 8).map(f => `${f.ticker} ${f.runs}/${m.scored} (${f.avg_weight_pct.toFixed(1)}%)`).join(", ")]), [0, 1])));
+  const judged = scored.filter(m => runsOf(m.model).some(r => r.verdicts));
+  if (judged.length) app.append(el("h2", {}, "Judged in hindsight"), el("p", {class: "note"}, "A separate model researched what happened to each thesis, without being told who wrote it."),
+    el("div", {class: "card"}, table(["Model", "Theses", "Right", "Partly right", "Wrong", "Too early", "Sound reasoning", "Earned, not luck"], judged.map(m => {
+      const vs = runsOf(m.model).flatMap(r => r.verdicts?.verdicts || []), c = f => vs.filter(f).length;
+      return [m.model, vs.length, ...Object.keys(OUTCOME).map(o => c(v => v.outcome === o)), c(v => v.reasoning === "sound"), c(v => v.luck.endsWith("earned"))]; }))));
+}
+const holder = el("div", {}), pick = el("select", {"aria-label": "Model", on: {change: () => fill()}}, el("option", {value: ""}, "All models"), ...D.models.map(m => el("option", {value: m.model}, m.model)));
+const fill = () => holder.replaceChildren(...D.runs.filter(r => !pick.value || r.model === pick.value).map(run));
+app.append(el("h2", {}, "Theses and portfolios"), pick, el("div", {class: "card"}, holder)); fill();
+</script>
+</body>
+</html>
